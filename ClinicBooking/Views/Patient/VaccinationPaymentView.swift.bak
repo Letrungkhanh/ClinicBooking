@@ -1,0 +1,531 @@
+//
+//  VaccinationPaymentView.swift
+//  ClinicBooking
+//
+//  Created by Trung Khánh on 11/25/26.
+//
+
+import SwiftUI
+import UIKit
+
+struct VaccinationPaymentView: View {
+
+    let scheduleId: String
+
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var paymentInfo: VaccinationPaymentInfo?
+
+    @State private var isLoading = true
+    @State private var errorMessage = ""
+    @State private var copiedMessage = ""
+    @State private var isSubmitting = false
+
+    @State private var isSubmitted = false
+
+    @State private var submitError = ""
+
+    private let service = VaccinationPaymentService()
+
+    private let blue = Color(
+        red: 0.08,
+        green: 0.46,
+        blue: 0.95
+    )
+
+    var body: some View {
+
+        ScrollView {
+
+            VStack(spacing: 20) {
+
+                if isLoading {
+
+                    ProgressView(
+                        "Đang tải thông tin thanh toán..."
+                    )
+                    .padding(40)
+
+                } else if let info = paymentInfo {
+
+                    amountSection(info)
+
+                    qrSection(info)
+
+                    bankSection(info)
+
+                    instructionSection
+
+                    if isSubmitted {
+
+                        VStack(spacing: 12) {
+
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 45))
+                                .foregroundStyle(.green)
+
+                            Text("Đã gửi yêu cầu xác minh")
+                                .font(.headline)
+
+                            Text("Vui lòng chờ phòng khám xác nhận giao dịch thử nghiệm.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+
+                            Button("Hoàn tất") {
+                                dismiss()
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(20)
+                        .background(.white)
+                        .clipShape(
+                            RoundedRectangle(cornerRadius: 16)
+                        )
+
+                    } else {
+
+                        if !submitError.isEmpty {
+
+                            Text(submitError)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
+
+                        Button {
+
+                            Task {
+                                await submitPayment(info)
+                            }
+
+                        } label: {
+
+                            HStack(spacing: 10) {
+
+                                if isSubmitting {
+
+                                    ProgressView()
+                                        .tint(.white)
+
+                                } else {
+
+                                    Image(systemName: "checkmark.circle")
+
+                                    Text("Mô phỏng đã chuyển khoản")
+                                }
+                            }
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(16)
+                            .background(blue)
+                            .clipShape(
+                                RoundedRectangle(cornerRadius: 14)
+                            )
+                        }
+                        .disabled(isSubmitting)
+
+                        Button {
+
+                            dismiss()
+
+                        } label: {
+
+                            Text("Thanh toán sau")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(blue)
+                                .frame(maxWidth: .infinity)
+                                .padding(14)
+                                .background(.white)
+                                .clipShape(
+                                    RoundedRectangle(cornerRadius: 14)
+                                )
+                        }
+                        .disabled(isSubmitting)
+                    }
+
+                } else {
+
+                    errorSection
+                }
+            }
+            .padding(16)
+        }
+        .background(
+            Color(uiColor: .systemGroupedBackground)
+        )
+        .navigationTitle("Thanh toán tiêm chủng")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: scheduleId) {
+
+            await loadPayment()
+        }
+        .alert(
+            "Đã sao chép",
+            isPresented: Binding(
+                get: {
+                    !copiedMessage.isEmpty
+                },
+                set: { value in
+                    if !value {
+                        copiedMessage = ""
+                    }
+                }
+            )
+        ) {
+
+            Button("OK", role: .cancel) {
+                copiedMessage = ""
+            }
+
+        } message: {
+
+            Text(copiedMessage)
+        }
+    }
+
+    // MARK: - Số tiền
+
+    private func amountSection(
+        _ info: VaccinationPaymentInfo
+    ) -> some View {
+
+        VStack(spacing: 12) {
+
+            Image(systemName: "creditcard.fill")
+                .font(.system(size: 30))
+                .foregroundStyle(blue)
+
+            Text("Tổng số tiền thanh toán")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            Text(info.formattedAmount)
+                .font(.system(size: 34, weight: .bold))
+                .foregroundStyle(blue)
+
+            Label(
+                "Giao dịch thử nghiệm",
+                systemImage: "info.circle"
+            )
+            .font(.caption.bold())
+            .foregroundStyle(.orange)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(
+                Color.orange.opacity(0.12)
+            )
+            .clipShape(Capsule())
+        }
+        .frame(maxWidth: .infinity)
+        .padding(24)
+        .background(.white)
+        .clipShape(
+            RoundedRectangle(cornerRadius: 20)
+        )
+    }
+
+    // MARK: - Mã VietQR
+
+    private func qrSection(
+        _ info: VaccinationPaymentInfo
+    ) -> some View {
+
+        VStack(spacing: 16) {
+
+            Text("Quét mã QR chuyển khoản")
+                .font(.headline)
+
+            AsyncImage(url: info.qrURL) { phase in
+
+                switch phase {
+
+                case .empty:
+
+                    ProgressView()
+                        .frame(
+                            width: 260,
+                            height: 300
+                        )
+
+                case .success(let image):
+
+                    image
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 280)
+
+                case .failure:
+
+                    VStack(spacing: 12) {
+
+                        Image(
+                            systemName: "qrcode"
+                        )
+                        .font(.system(size: 55))
+                        .foregroundStyle(.gray)
+
+                        Text("Không tải được mã QR")
+                            .font(.subheadline)
+
+                        Text("Vui lòng kiểm tra kết nối Internet.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: 200
+                    )
+
+                @unknown default:
+
+                    EmptyView()
+                }
+            }
+
+            Text("Mã QR xem trước – không chuyển tiền")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(20)
+        .background(.white)
+        .clipShape(
+            RoundedRectangle(cornerRadius: 20)
+        )
+    }
+
+    // MARK: - Thông tin ngân hàng
+
+    private func bankSection(
+        _ info: VaccinationPaymentInfo
+    ) -> some View {
+
+        VStack(alignment: .leading, spacing: 18) {
+
+            Label(
+                "Thông tin chuyển khoản",
+                systemImage: "building.columns.fill"
+            )
+            .font(.headline)
+            .foregroundStyle(blue)
+
+            Divider()
+
+            informationRow(
+                title: "Ngân hàng",
+                value: info.bankName
+            )
+
+            Divider()
+
+            informationRow(
+                title: "Số tài khoản",
+                value: info.accountNumber
+            )
+
+            Divider()
+
+            informationRow(
+                title: "Chủ tài khoản",
+                value: info.accountName
+            )
+
+            Divider()
+
+            informationRow(
+                title: "Số tiền",
+                value: info.formattedAmount
+            )
+
+            Divider()
+
+            informationRow(
+                title: "Nội dung chuyển khoản",
+                value: info.transferContent
+            )
+        }
+        .padding(20)
+        .background(.white)
+        .clipShape(
+            RoundedRectangle(cornerRadius: 20)
+        )
+    }
+
+    // MARK: - Dòng thông tin
+
+    private func informationRow(
+        title: String,
+        value: String
+    ) -> some View {
+
+        HStack(alignment: .center, spacing: 12) {
+
+            VStack(alignment: .leading, spacing: 6) {
+
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Text(value)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+            }
+
+            Spacer()
+
+            Button {
+
+                UIPasteboard.general.string = value
+
+                copiedMessage = value
+
+            } label: {
+
+                Image(systemName: "doc.on.doc")
+                    .foregroundStyle(blue)
+                    .padding(10)
+                    .background(
+                        blue.opacity(0.08)
+                    )
+                    .clipShape(
+                        RoundedRectangle(
+                            cornerRadius: 10
+                        )
+                    )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: - Hướng dẫn
+
+    private var instructionSection: some View {
+
+        HStack(alignment: .top, spacing: 12) {
+
+            Image(systemName: "shield.lefthalf.filled")
+                .foregroundStyle(blue)
+
+            VStack(alignment: .leading, spacing: 8) {
+
+                Text("Lưu ý thanh toán")
+                    .font(.subheadline.bold())
+
+                Text(
+                    "Hệ thống đã giữ một suất tiêm và tạo mã giao dịch riêng. "
+                    + "Bạn có thể mô phỏng gửi yêu cầu xác minh thanh toán. "
+                    + "Vui lòng không chuyển tiền thật."
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .frame(
+            maxWidth: .infinity,
+            alignment: .leading
+        )
+        .padding(16)
+        .background(blue.opacity(0.08))
+        .clipShape(
+            RoundedRectangle(cornerRadius: 14)
+        )
+    }
+
+    // MARK: - Thông báo lỗi
+
+    private var errorSection: some View {
+
+        VStack(spacing: 16) {
+
+            Image(systemName: "exclamationmark.circle")
+                .font(.system(size: 45))
+                .foregroundStyle(.orange)
+
+            Text("Không thể tải thanh toán")
+                .font(.headline)
+
+            Text(errorMessage)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            Button("Thử lại") {
+
+                Task {
+                    await loadPayment()
+                }
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(30)
+        .background(.white)
+        .clipShape(
+            RoundedRectangle(cornerRadius: 20)
+        )
+    }
+
+    // MARK: - Load dữ liệu
+
+    @MainActor
+    private func loadPayment() async {
+
+        isLoading = true
+        errorMessage = ""
+        paymentInfo = nil
+
+        defer {
+            isLoading = false
+        }
+
+        do {
+
+            paymentInfo = try await service
+                .fetchBookingPayment(
+                    scheduleId: scheduleId
+                )
+
+        } catch {
+
+            errorMessage = error.localizedDescription
+        }
+    }
+    @MainActor
+    private func submitPayment(
+        _ info: VaccinationPaymentInfo
+    ) async {
+
+        guard !isSubmitting,
+              !isSubmitted else {
+            return
+        }
+
+        isSubmitting = true
+
+        submitError = ""
+
+        defer {
+            isSubmitting = false
+        }
+
+        do {
+
+            try await service.submitPayment(
+
+                scheduleId: scheduleId,
+
+                paymentCode: info.transferContent
+            )
+
+            isSubmitted = true
+
+        } catch {
+
+            submitError = error.localizedDescription
+        }
+    }
+}
